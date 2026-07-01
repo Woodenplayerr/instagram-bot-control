@@ -1,6 +1,5 @@
 import os
 import hashlib
-import json
 import secrets
 import sys
 import time
@@ -13,25 +12,7 @@ app = Flask(__name__)
 PASSWORD = os.getenv("WEB_PASSWORD", "")
 app.secret_key = os.getenv("WEB_SECRET") or hashlib.sha256(PASSWORD.encode()).hexdigest()
 
-STATE_FILE = "/tmp/bot_state.json"
-
-
-def _load_state():
-    if os.path.exists(STATE_FILE):
-        try:
-            with open(STATE_FILE) as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {"active": True, "last_seen": 0, "bot_status": "offline"}
-
-
-def _save_state(s):
-    try:
-        with open(STATE_FILE, "w") as f:
-            json.dump(s, f)
-    except Exception:
-        pass
+_state = {"active": True}
 
 FAIL_LIMIT = 5
 FAIL_WINDOW = 60
@@ -90,10 +71,6 @@ CONTROL_HTML = """<!DOCTYPE html>
     min-height: 100vh; gap: 2rem; padding: 2rem;
   }
   h1 { font-size: 1.5rem; opacity: 0.7; }
-  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; }
-  .dot-alive { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
-  .dot-dead { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
-  .dot-offline { background: #666; }
   .toggle {
     width: 200px; height: 200px; border-radius: 50%;
     border: none; font-size: 1.5rem; font-weight: bold;
@@ -105,7 +82,6 @@ CONTROL_HTML = """<!DOCTYPE html>
   .off { background: #ef4444; color: #fff; box-shadow: 0 0 60px rgba(239,68,68,0.4); }
   .off:hover { transform: scale(0.95); box-shadow: 0 0 80px rgba(239,68,68,0.6); }
   .status { font-size: 1.2rem; opacity: 0.6; }
-  .connection { font-size: 0.9rem; margin-top: -1rem; }
   .logout {
     position: fixed; top: 1rem; right: 1rem;
     padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid #333;
@@ -119,30 +95,18 @@ CONTROL_HTML = """<!DOCTYPE html>
   <a class="logout" href="/logout">Logout</a>
   <h1>🤖 Bot Control</h1>
   <button class="toggle {{ cls }}" onclick="toggle()">{{ label }}</button>
-  <div class="connection" id="connection">Checking...</div>
-  <div class="status" id="status">Loading...</div>
+  <div class="status" id="status">Last checked: just now</div>
   <script>
     async function toggle() {
       const r = await fetch('/toggle');
       const d = await r.json();
       location.reload();
     }
-    async function refresh() {
+    setInterval(async () => {
       const r = await fetch('/status');
       const d = await r.json();
-      document.getElementById('status').textContent = 'Toggle: ' + (d.active ? 'ON' : 'OFF');
-      const now = Math.floor(Date.now() / 1000);
-      const conn = document.getElementById('connection');
-      if (d.last_seen && (now - d.last_seen) < 30) {
-        conn.innerHTML = '<span class="dot dot-alive"></span>Bot connected & running';
-      } else if (d.last_seen && (now - d.last_seen) < 120) {
-        conn.innerHTML = '<span class="dot dot-dead"></span>Bot disconnected ' + Math.floor((now - d.last_seen)) + 's ago';
-      } else {
-        conn.innerHTML = '<span class="dot dot-offline"></span>Bot offline (PC off?)';
-      }
-    }
-    refresh();
-    setInterval(refresh, 3000);
+      document.getElementById('status').textContent = 'Bot is ' + (d.active ? 'ON' : 'OFF');
+    }, 3000);
   </script>
 </body>
 </html>"""
@@ -191,8 +155,7 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    state = _load_state()
-    active = state.get("active", True)
+    active = _state.get("active", True)
     return render_template_string(
         CONTROL_HTML, cls="on" if active else "off",
         label="🟢 ON" if active else "🔴 OFF"
@@ -202,34 +165,19 @@ def index():
 @app.route("/status")
 @login_required
 def get_status():
-    return jsonify(_load_state())
+    return jsonify(_state)
 
 
 @app.route("/toggle")
 @login_required
 def toggle():
-    state = _load_state()
-    state["active"] = not state.get("active", True)
-    _save_state(state)
-    return jsonify(state)
+    _state["active"] = not _state.get("active", True)
+    return jsonify(_state)
 
 
-# Public API — no auth, for the local bot to poll
 @app.route("/api/status")
 def api_status():
-    state = _load_state()
-    s = dict(state)
-    s["_bot_alive"] = bool(state.get("last_seen")) and (time.time() - state["last_seen"] < 30)
-    return jsonify(s)
-
-
-@app.route("/api/heartbeat", methods=["POST"])
-def heartbeat():
-    state = _load_state()
-    state["last_seen"] = time.time()
-    state["bot_status"] = request.json.get("status", "running") if request.is_json else "running"
-    _save_state(state)
-    return jsonify({"ok": True})
+    return jsonify(_state)
 
 
 if __name__ == "__main__":
