@@ -1,0 +1,187 @@
+import os
+import secrets
+import sys
+import time
+from functools import wraps
+
+from flask import Flask, jsonify, render_template_string, request, session, redirect
+
+app = Flask(__name__)
+app.secret_key = os.getenv("WEB_SECRET", secrets.token_hex(32))
+
+PASSWORD = os.getenv("WEB_PASSWORD", "")
+
+# In-memory state (don't need filesystem)
+_state = {"active": True}
+
+FAIL_LIMIT = 5
+FAIL_WINDOW = 60
+_attempts = []
+
+LOGIN_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Login</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #0f0f0f; color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh; gap: 1rem; padding: 2rem;
+  }
+  form { display: flex; flex-direction: column; gap: 1rem; width: 300px; }
+  input {
+    padding: 1rem; border-radius: 8px; border: 1px solid #333;
+    background: #1a1a1a; color: #fff; font-size: 1rem;
+  }
+  button {
+    padding: 1rem; border-radius: 8px; border: none;
+    background: #22c55e; color: #fff; font-size: 1rem; font-weight: bold;
+    cursor: pointer;
+  }
+  .error { color: #ef4444; font-size: 0.9rem; }
+  h1 { font-size: 1.5rem; opacity: 0.7; }
+</style>
+</head>
+<body>
+  <h1>🔐 Bot Control</h1>
+  <form method="POST">
+    <input type="password" name="password" placeholder="Enter password" autofocus>
+    <button type="submit">Login</button>
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  </form>
+</body>
+</html>"""
+
+CONTROL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bot Control</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #0f0f0f; color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh; gap: 2rem; padding: 2rem;
+  }
+  h1 { font-size: 1.5rem; opacity: 0.7; }
+  .toggle {
+    width: 200px; height: 200px; border-radius: 50%;
+    border: none; font-size: 1.5rem; font-weight: bold;
+    cursor: pointer; transition: all 0.3s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .on { background: #22c55e; color: #fff; box-shadow: 0 0 60px rgba(34,197,94,0.4); }
+  .on:hover { transform: scale(1.05); box-shadow: 0 0 80px rgba(34,197,94,0.6); }
+  .off { background: #ef4444; color: #fff; box-shadow: 0 0 60px rgba(239,68,68,0.4); }
+  .off:hover { transform: scale(0.95); box-shadow: 0 0 80px rgba(239,68,68,0.6); }
+  .status { font-size: 1.2rem; opacity: 0.6; }
+  .logout {
+    position: fixed; top: 1rem; right: 1rem;
+    padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid #333;
+    background: transparent; color: #fff; cursor: pointer; text-decoration: none;
+    font-size: 0.9rem;
+  }
+  .logout:hover { background: #1a1a1a; }
+</style>
+</head>
+<body>
+  <a class="logout" href="/logout">Logout</a>
+  <h1>🤖 Bot Control</h1>
+  <button class="toggle {{ cls }}" onclick="toggle()">{{ label }}</button>
+  <div class="status" id="status">Last checked: just now</div>
+  <script>
+    async function toggle() {
+      const r = await fetch('/toggle');
+      const d = await r.json();
+      location.reload();
+    }
+    setInterval(async () => {
+      const r = await fetch('/status');
+      const d = await r.json();
+      document.getElementById('status').textContent = 'Bot is ' + (d.active ? 'ON' : 'OFF');
+    }, 3000);
+  </script>
+</body>
+</html>"""
+
+
+def _rate_limited():
+    now = time.time()
+    global _attempts
+    _attempts = [t for t in _attempts if now - t < FAIL_WINDOW]
+    return len(_attempts) >= FAIL_LIMIT
+
+
+def login_required(f):
+    @wraps(f)
+    def wrapped(*args, **kwargs):
+        if not session.get("logged_in"):
+            return redirect("/login")
+        return f(*args, **kwargs)
+    return wrapped
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("logged_in"):
+        return redirect("/")
+    error = None
+    if request.method == "POST":
+        if _rate_limited():
+            error = "Too many attempts. Try again later."
+        elif request.form.get("password") == PASSWORD:
+            session["logged_in"] = True
+            session.permanent = True
+            return redirect("/")
+        else:
+            _attempts.append(time.time())
+            error = "Wrong password"
+    return render_template_string(LOGIN_HTML, error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
+
+
+@app.route("/")
+@login_required
+def index():
+    active = _state.get("active", True)
+    return render_template_string(
+        CONTROL_HTML, cls="on" if active else "off",
+        label="🟢 ON" if active else "🔴 OFF"
+    )
+
+
+@app.route("/status")
+@login_required
+def get_status():
+    return jsonify(_state)
+
+
+@app.route("/toggle")
+@login_required
+def toggle():
+    _state["active"] = not _state.get("active", True)
+    return jsonify(_state)
+
+
+# Public API — no auth, for the local bot to poll
+@app.route("/api/status")
+def api_status():
+    return jsonify(_state)
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 8080))
+    print(f"Cloud control server starting on port {port}")
+    app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False, threaded=True)
