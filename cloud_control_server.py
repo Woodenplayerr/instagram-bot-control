@@ -1,5 +1,6 @@
 import os
 import hashlib
+import json
 import secrets
 import sys
 import time
@@ -10,11 +11,27 @@ from flask import Flask, jsonify, render_template_string, request, session, redi
 app = Flask(__name__)
 
 PASSWORD = os.getenv("WEB_PASSWORD", "")
-# Deterministic secret key so all workers share the same session validator
 app.secret_key = os.getenv("WEB_SECRET") or hashlib.sha256(PASSWORD.encode()).hexdigest()
 
-# In-memory state (don't need filesystem)
-_state = {"active": True, "last_seen": 0, "bot_status": "offline"}
+STATE_FILE = "/tmp/bot_state.json"
+
+
+def _load_state():
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"active": True, "last_seen": 0, "bot_status": "offline"}
+
+
+def _save_state(s):
+    try:
+        with open(STATE_FILE, "w") as f:
+            json.dump(s, f)
+    except Exception:
+        pass
 
 FAIL_LIMIT = 5
 FAIL_WINDOW = 60
@@ -174,7 +191,8 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    active = _state.get("active", True)
+    state = _load_state()
+    active = state.get("active", True)
     return render_template_string(
         CONTROL_HTML, cls="on" if active else "off",
         label="🟢 ON" if active else "🔴 OFF"
@@ -184,28 +202,33 @@ def index():
 @app.route("/status")
 @login_required
 def get_status():
-    return jsonify(_state)
+    return jsonify(_load_state())
 
 
 @app.route("/toggle")
 @login_required
 def toggle():
-    _state["active"] = not _state.get("active", True)
-    return jsonify(_state)
+    state = _load_state()
+    state["active"] = not state.get("active", True)
+    _save_state(state)
+    return jsonify(state)
 
 
 # Public API — no auth, for the local bot to poll
 @app.route("/api/status")
 def api_status():
-    s = dict(_state)
-    s["_bot_alive"] = bool(_state.get("last_seen")) and (time.time() - _state["last_seen"] < 30)
+    state = _load_state()
+    s = dict(state)
+    s["_bot_alive"] = bool(state.get("last_seen")) and (time.time() - state["last_seen"] < 30)
     return jsonify(s)
 
 
 @app.route("/api/heartbeat", methods=["POST"])
 def heartbeat():
-    _state["last_seen"] = time.time()
-    _state["bot_status"] = request.json.get("status", "running") if request.is_json else "running"
+    state = _load_state()
+    state["last_seen"] = time.time()
+    state["bot_status"] = request.json.get("status", "running") if request.is_json else "running"
+    _save_state(state)
     return jsonify({"ok": True})
 
 
