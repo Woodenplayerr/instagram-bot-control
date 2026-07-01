@@ -1,4 +1,5 @@
 import os
+import hashlib
 import secrets
 import sys
 import time
@@ -7,9 +8,10 @@ from functools import wraps
 from flask import Flask, jsonify, render_template_string, request, session, redirect
 
 app = Flask(__name__)
-app.secret_key = os.getenv("WEB_SECRET", secrets.token_hex(32))
 
 PASSWORD = os.getenv("WEB_PASSWORD", "")
+# Deterministic secret key so all workers share the same session validator
+app.secret_key = os.getenv("WEB_SECRET") or hashlib.sha256(PASSWORD.encode()).hexdigest()
 
 # In-memory state (don't need filesystem)
 _state = {"active": True}
