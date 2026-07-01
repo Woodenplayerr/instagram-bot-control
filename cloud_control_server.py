@@ -205,9 +205,10 @@ def manifest():
         "display": "standalone",
         "theme_color": "#0a0a0b",
         "background_color": "#0a0a0b",
-    "icons": [
+        "icons": [
             {"src": "/icon.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any"}
         ]
+    })
 
 
 @app.route("/icon.svg")
