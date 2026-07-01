@@ -5,7 +5,8 @@ import sys
 import time
 from functools import wraps
 
-from flask import Flask, jsonify, render_template_string, request, session, redirect
+from flask import Flask, jsonify, render_template_string, request, session, redirect, send_file
+import io
 
 app = Flask(__name__)
 
@@ -23,6 +24,8 @@ LOGIN_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0a0a0b">
 <title>Bot Control</title>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -74,6 +77,8 @@ CONTROL_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0a0a0b">
 <title>Bot Control</title>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -181,6 +186,33 @@ def login_required(f):
             return redirect("/login")
         return f(*args, **kwargs)
     return wrapped
+
+
+# Simple SVG icon for PWA (green robot face)
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="100" fill="#141416"/>
+  <text x="256" y="360" font-size="300" text-anchor="middle" font-family="emoji">🤖</text>
+</svg>"""
+
+
+@app.route("/manifest.json")
+def manifest():
+    return jsonify({
+        "name": "Bot Control",
+        "short_name": "BotCtrl",
+        "description": "Control your Instagram AI bot",
+        "start_url": "/",
+        "display": "standalone",
+        "theme_color": "#0a0a0b",
+        "background_color": "#0a0a0b",
+    "icons": [
+            {"src": "/icon.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any"}
+        ]
+
+
+@app.route("/icon.svg")
+def icon():
+    return send_file(io.BytesIO(ICON_SVG.encode()), mimetype="image/svg+xml")
 
 
 @app.route("/login", methods=["GET", "POST"])
